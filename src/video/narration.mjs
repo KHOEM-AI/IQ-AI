@@ -61,3 +61,18 @@ export async function buildNarrationTrack({ clips, signal } = {}) {
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
+
+// Any recorded audio (wav, m4a, mp3, ogg, ...) -> 44.1 kHz mono WAV Buffer, so its length can be measured.
+export async function audioToWav(buf, { signal } = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'iqai-voice-'));
+  try {
+    const src = path.join(dir, 'in.bin');
+    const out = path.join(dir, 'out.wav');
+    await fs.writeFile(src, buf);
+    await runFfmpegArgs(['-nostdin', '-v', 'error', '-y', '-i', src, '-vn', '-ar', '44100', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 'wav', out],
+      { timeoutMs: 60000, signal });
+    return await fs.readFile(out);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}

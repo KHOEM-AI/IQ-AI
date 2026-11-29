@@ -3,7 +3,7 @@ import { renderMerge, MERGE_LIMITS } from '../video/mergeVideos.mjs';
 import { renderMix } from '../video/mixAudio.mjs';
 import { renderSubtitles } from '../video/subtitles.mjs';
 import { renderStory, STORY_LIMITS } from '../video/story.mjs';
-import { buildNarrationTrack, wavSeconds, NARRATION_LEAD_SEC, NARRATION_TAIL_SEC } from '../video/narration.mjs';
+import { buildNarrationTrack, audioToWav, wavSeconds, NARRATION_LEAD_SEC, NARRATION_TAIL_SEC } from '../video/narration.mjs';
 import { synthesizeDialogue } from '../audio/dialogue.mjs';
 import { synthSfx } from '../audio/sfx/synth.mjs';
 import { isValidId } from '../media/registry.mjs';
@@ -142,6 +142,7 @@ export function createHandlers({ registry, tts = { synthesizeDialogue } }) {
       const aborted = () => Object.assign(new Error('aborted'), { code: 'aborted' });
       const scenes = [];
       const says = [];
+      const recorded = []; // scene voice recorded by the user (voiceId): own voice, no speech engine needed
       let bytes = 0;
       for (let i = 0; i < raw.length; i++) {
         const s = raw[i];
@@ -151,22 +152,28 @@ export function createHandlers({ registry, tts = { synthesizeDialogue } }) {
         const sec = s.seconds === undefined || s.seconds === null ? base : Number(s.seconds);
         if (!Number.isFinite(sec) || sec < smin || sec > smax) throw jobError(`scene ${i + 1}: seconds must be ${smin}..${smax}`);
         const say = typeof s.say === 'string' && s.say.trim() ? s.say.trim() : null;
+        if (s.voiceId !== undefined && s.voiceId !== null && s.voiceId !== '') {
+          if (say) throw jobError(`scene ${i + 1}: use either say or voiceId, not both`);
+          recorded.push(await loadAudio(registry, s.voiceId, `scene ${i + 1} voiceId`));
+        } else recorded.push(null);
         scenes.push({ image, text: s.text, seconds: sec });
         says.push(say ? { text: say, voice: typeof s.voice === 'string' && s.voice ? s.voice : (typeof params.voice === 'string' && params.voice ? params.voice : 'male') } : null);
       }
       const audioBuf = params.audioId ? await loadAudio(registry, params.audioId, 'audioId') : null;
-      const voiced = says.some(Boolean);
+      const voiced = says.some(Boolean) || recorded.some(Boolean);
       setProgress(0.02);
 
       // 1) speak the lines; a scene lasts at least as long as its line (+ a short lead and tail)
       const clips = [];
       if (voiced) {
         let spoken = 0;
-        const total = says.filter(Boolean).length;
+        const total = scenes.filter((_, k) => says[k] || recorded[k]).length;
         for (let i = 0; i < scenes.length; i++) {
-          if (!says[i]) { clips.push({ buf: null, seconds: scenes[i].seconds }); continue; }
+          if (!says[i] && !recorded[i]) { clips.push({ buf: null, seconds: scenes[i].seconds }); continue; }
           if (signal && signal.aborted) throw aborted();
-          const r = await tts.synthesizeDialogue({ lines: [{ text: says[i].text, voice: says[i].voice }] });
+          const r = recorded[i]
+            ? await audioToWav(recorded[i], { signal }).then((buf) => ({ ok: true, buf }), () => ({ ok: false, code: 'bad_audio', message: `scene ${i + 1}: the recorded voice could not be read` }))
+            : await tts.synthesizeDialogue({ lines: [{ text: says[i].text, voice: says[i].voice }] });
           if (!r || !r.ok) throw jobError((r && r.message) || 'Text-to-speech failed', (r && r.code) || 'tts_failed');
           let len = wavSeconds(r.buf);
           if (len === null && Array.isArray(r.timings) && r.timings.length) len = r.timings[r.timings.length - 1].endMs / 1000;
@@ -204,7 +211,7 @@ export function createHandlers({ registry, tts = { synthesizeDialogue } }) {
         videoBuf: r.buf, narrationBuf, musicBuf, signal, originalVolume: 0,
         narrationVolume: params.narrationVolume, musicVolume: params.musicVolume, duck: params.duck,
       }), 'Could not add the voice to this story');
-      return { ...(await saveVideo(registry, mixed.buf, 'story.mp4')), applied: { ...r.applied, narrated: says.filter(Boolean).length } };
+      return { ...(await saveVideo(registry, mixed.buf, 'story.mp4')), applied: { ...r.applied, narrated: scenes.filter((_, k) => says[k] || recorded[k]).length } };
     },
   };
 }
