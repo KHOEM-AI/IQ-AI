@@ -53,3 +53,6 @@ API ទាំងអស់៖ [docs/API.md](docs/API.md) · [AUDIO](docs/AUDIO.md
 ## 🔒 សុវត្ថិភាព
 
 `.env` និង `data/` មិនត្រូវបានរុញទៅ GitHub។ កុំដាក់ token ក្នុង chat ឬ commit។
+
+## ផែនទីម៉ូឌុល (Module map)
+ម៉ូឌុលទាំងអស់របស់ KHOEM-AI (KI, AI, IQ-AI, KSV, KEI, CAI ...) សូមមើល `docs/MODULES.md`។
